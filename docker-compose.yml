@@ -1,0 +1,38 @@
+services:
+  mongo:
+    image: mongo:6.0
+    container_name: wdi-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+
+  app:
+    build: .
+    container_name: wdi-app
+    depends_on:
+      - mongo
+    environment:
+      - MONGO_URI=mongodb://mongo:27017/
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./:/app:cached
+    working_dir: /app
+    tty: true
+    command: bash -lc "python initial-schema/scripts/main.py ${APP_ARGS:-}"
+
+  mongo-express:
+    image: mongo-express:1.0.0
+    container_name: wdi-mongo-express
+    depends_on:
+      - mongo
+    environment:
+      ME_CONFIG_MONGODB_SERVER: mongo
+      ME_CONFIG_MONGODB_PORT: 27017
+    ports:
+      - "8081:8081"
+
+volumes:
+  mongo-data:
+    name: wdi-mongo-data
