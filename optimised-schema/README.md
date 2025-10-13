@@ -9,17 +9,6 @@ Ovaj folder sadrži **optimizovane MongoDB upite** za analizu World Development 
 - **Index-Friendly Queries:** Minimizovano pretraživanje dokumenata
 - **Rezultat:** **52x-914x speedup** sa **99.4-99.9% smanjenjem vremena**
 
-## 📊 Performance Statistike
-
-### Vreme izvršavanja upita
-![Time Statistics](time_statistics_IN_25_2021.png)
-
-### Broj dokumenata koji učestvuju u upitima
-![Document Statistics](document_statistics_IN_25_2021.png)
-
-Grafikoni prikazuju dramatično poboljšanje performansi optimizovanih upita (v2) u odnosu na neoptimizovane (v1). Optimizovani upiti koriste indekse i obrađuju daleko manji broj dokumenata, što rezultuje značajno kraćim vremenom izvršavanja.
-
----
 
 ## Upit 1: Prosečan GDP po glavi stanovnika po grupama prihoda
 
@@ -540,6 +529,18 @@ db.getCollection("indicators").aggregate([
 **Performance Improvement:**
 - **Vreme izvršavanja:** 22ms (vs 10,034ms) = **456.09x speedup**
 - **Broj pregledanih dokumenata:** 3,515 (vs 6,427,224) = **99.95% reduction**
+
+---
+
+## 📊 Performanse
+
+### Vreme izvršavanja upita
+![Time Statistics](time_statistics_IN_25_2021.png)
+
+### Broj dokumenata koji učestvuju u upitima
+![Document Statistics](document_statistics_IN_25_2021.png)
+
+Grafikoni prikazuju dramatično poboljšanje performansi optimizovanih upita (v2) u odnosu na neoptimizovane (v1). Optimizovani upiti koriste indekse i obrađuju daleko manji broj dokumenata, što rezultuje značajno kraćim vremenom izvršavanja.
 
 ---
 
