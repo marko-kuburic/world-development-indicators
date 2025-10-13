@@ -1,2 +1,4 @@
 pandas>=2.0
 pymongo>=4.0
+matplotlib>=3.5
+seaborn>=0.11

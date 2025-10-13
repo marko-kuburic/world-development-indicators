@@ -17,6 +17,8 @@ import pandas as pd
 from pathlib import Path
 from datetime import datetime
 from pymongo import MongoClient
+import matplotlib.pyplot as plt
+import seaborn as sns
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -24,6 +26,7 @@ class SimpleOptimizationPipeline:
     def __init__(self, mongo_uri='mongodb://mongo:27017/'):
         self.client = MongoClient(mongo_uri)
         self.db = self.client['wdi_optimized']
+        self.optimized_folder = ROOT / 'optimised-schema'
         self.results = {
             'unoptimized': {},
             'optimized': {},
@@ -551,6 +554,156 @@ class SimpleOptimizationPipeline:
         else:
             return data
     
+    def create_performance_chart(self):
+        """Create a performance comparison chart showing unoptimized vs optimized query times"""
+        try:
+            # Load optimization results
+            results_file = self.optimized_folder / 'optimization_results.json'
+            if not results_file.exists():
+                print("⚠️  No optimization results found. Skipping chart generation.")
+                return
+            
+            with open(results_file, 'r') as f:
+                results = json.load(f)
+            
+            # Extract query performance data from the actual structure
+            unopt_times = []
+            opt_times = []
+            query_names = []
+            speedup_factors = []
+            
+            # Get data from unoptimized and optimized sections
+            unoptimized_data = results.get('unoptimized', {})
+            optimized_data = results.get('optimized', {})
+            improvements_data = results.get('improvements', {})
+            
+            # Process each file (e.g., IN_25_2021)
+            for file_name in unoptimized_data.keys():
+                if file_name in optimized_data:
+                    unopt_file_data = unoptimized_data[file_name]
+                    opt_file_data = optimized_data[file_name]
+                    improv_file_data = improvements_data.get(file_name, {})
+                    
+                    # Process each query in the file
+                    for query_name in sorted(unopt_file_data.keys()):
+                        if query_name in opt_file_data:
+                            unopt_time = unopt_file_data[query_name].get('executionTimeMillis', 0) / 1000  # Convert to seconds
+                            opt_time = opt_file_data[query_name].get('executionTimeMillis', 0) / 1000
+                            speedup = improv_file_data.get(query_name, {}).get('speedup_factor', 1)
+                            
+                            unopt_times.append(unopt_time)
+                            opt_times.append(opt_time)
+                            speedup_factors.append(speedup)
+                            
+                            # Create display name
+                            display_name = f"{file_name.replace('_', ' ')}\n{query_name.replace('_', ' ')}"
+                            if len(display_name) > 25:
+                                display_name = f"{query_name.replace('_', ' ')}"
+                            query_names.append(display_name)
+            
+            if not query_names:
+                print("⚠️  No valid performance data found. Skipping chart generation.")
+                return
+            
+            # Set up the plot style
+            plt.style.use('default')
+            sns.set_palette("husl")
+            
+            # Create figure and axis
+            fig, ax = plt.subplots(figsize=(14, 8))
+            
+            # Set positions for bars
+            x = range(len(query_names))
+            width = 0.35
+            
+            # Create bars with nice colors
+            bars1 = ax.bar([i - width/2 for i in x], unopt_times, width, 
+                          label='Unoptimized', color='#FF6B6B', alpha=0.8, edgecolor='darkred', linewidth=1)
+            bars2 = ax.bar([i + width/2 for i in x], opt_times, width, 
+                          label='Optimized', color='#4ECDC4', alpha=0.8, edgecolor='darkgreen', linewidth=1)
+            
+            # Customize the chart
+            ax.set_xlabel('Query', fontsize=14, fontweight='bold')
+            ax.set_ylabel('Execution Time (seconds)', fontsize=14, fontweight='bold')
+            ax.set_title('MongoDB Query Performance Comparison\nUnoptimized vs Optimized Execution Times', 
+                        fontsize=16, fontweight='bold', pad=20)
+            ax.set_xticks(x)
+            ax.set_xticklabels(query_names, rotation=45, ha='right', fontsize=10)
+            ax.legend(fontsize=12, loc='upper right')
+            
+            # Add value labels on bars
+            def add_value_labels(bars, times, speedups=None):
+                for i, (bar, time) in enumerate(zip(bars, times)):
+                    height = bar.get_height()
+                    if height > 0:
+                        if time >= 0.01:
+                            label = f'{time:.2f}s'
+                        else:
+                            label = f'{time*1000:.0f}ms'
+                        
+                        # Add speedup info for optimized bars
+                        if speedups and i < len(speedups):
+                            label += f'\n({speedups[i]:.0f}x faster)'
+                        
+                        ax.annotate(label,
+                                   xy=(bar.get_x() + bar.get_width() / 2, height),
+                                   xytext=(0, 3),  # 3 points vertical offset
+                                   textcoords="offset points",
+                                   ha='center', va='bottom',
+                                   fontsize=9, fontweight='bold')
+            
+            add_value_labels(bars1, unopt_times)
+            add_value_labels(bars2, opt_times, speedup_factors)
+            
+            # Add grid for better readability
+            ax.grid(True, alpha=0.3, axis='y', linestyle='--')
+            ax.set_axisbelow(True)
+            
+            # Calculate and display overall improvement
+            total_unopt = sum(unopt_times)
+            total_opt = sum(opt_times)
+            avg_speedup = sum(speedup_factors) / len(speedup_factors) if speedup_factors else 1
+            
+            if total_opt > 0:
+                overall_speedup = total_unopt / total_opt
+                improvement = ((total_unopt - total_opt) / total_unopt) * 100
+                
+                # Add improvement text box
+                textstr = (f'Overall Performance:\n'
+                          f'• Total Speedup: {overall_speedup:.1f}x\n'
+                          f'• Avg Speedup: {avg_speedup:.1f}x\n'
+                          f'• Time Reduction: {improvement:.1f}%')
+                
+                props = dict(boxstyle='round,pad=0.5', facecolor='lightblue', alpha=0.8, edgecolor='navy')
+                ax.text(0.02, 0.98, textstr, transform=ax.transAxes, fontsize=11,
+                       verticalalignment='top', bbox=props, fontweight='bold')
+            
+            # Adjust layout to prevent label cutoff
+            plt.tight_layout()
+            
+            # Save the chart
+            chart_path = self.optimized_folder / 'performance_chart.png'
+            plt.savefig(chart_path, dpi=300, bbox_inches='tight', 
+                       facecolor='white', edgecolor='none')
+            
+            # Also save as PDF
+            pdf_path = self.optimized_folder / 'performance_chart.pdf'
+            plt.savefig(pdf_path, bbox_inches='tight', 
+                       facecolor='white', edgecolor='none')
+            
+            print(f"\n📊 Performance chart created successfully!")
+            print(f"   📈 PNG: {chart_path}")
+            print(f"   📋 PDF: {pdf_path}")
+            print(f"   🚀 Average speedup: {avg_speedup:.1f}x faster")
+            
+            # Show the plot (this will open in a new window)
+            plt.show()
+            
+        except Exception as e:
+            print(f"❌ Error creating performance chart: {e}")
+        finally:
+            plt.close()
+    
     def run_pipeline(self):
         """Run the complete optimization pipeline"""
         print("🚀 Starting Simple Optimization Pipeline")
@@ -580,6 +733,11 @@ class SimpleOptimizationPipeline:
             # Step 6: Compare query results
             print("\n" + "="*50)
             self.compare_query_results()
+            
+            # Step 7: Create performance chart
+            print("\n" + "="*50)
+            print("📊 Creating performance visualization...")
+            self.create_performance_chart()
             
             print("\n✅ Optimization pipeline completed successfully!")
             

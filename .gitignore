@@ -3,6 +3,9 @@ __pycache__/
 *.py[codz]
 *$py.class
 
+# Test files
+test_chart.py
+
 # C extensions
 *.so
 
