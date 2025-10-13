@@ -22,16 +22,28 @@ def transform_countries(path):
         code = r.get(code_col) if code_col else None
         if not code or str(code).strip() == '':
             continue
+        
+        # Get values and check for NaN/empty strings
+        region_val = r.get(region_col) if region_col else None
+        income_val = r.get(income_col) if income_col else None
+        
+        # Skip if region or income_group is missing/empty
+        # Check for NaN, None, empty string, or 'nan' text
+        if region_val is None or (isinstance(region_val, float) and pd.isna(region_val)) or str(region_val).strip() in ('', 'nan', 'NaN', 'NULL'):
+            continue
+        if income_val is None or (isinstance(income_val, float) and pd.isna(income_val)) or str(income_val).strip() in ('', 'nan', 'NaN', 'NULL'):
+            continue
+            
         docs.append({
             'country_code': code,
             'country_name': r.get(name_col) if name_col else None,
-            'region': r.get(region_col) if region_col else None,
-            'income_group': r.get(income_col) if income_col else None,
+            'region': str(region_val).strip(),
+            'income_group': str(income_val).strip(),
         })
     return docs
 
 
-def transform_indicators(path, year_start=1960, year_end=2018, sample_size=0):
+def transform_indicators(path, year_start=1960, year_end=2018, sample_size=0, valid_country_codes=None):
     # Stream-transform: read in chunks and yield cleaned docs to avoid loading entire file into memory
     import re
     # read first chunk to detect id and year columns
@@ -59,6 +71,11 @@ def transform_indicators(path, year_start=1960, year_end=2018, sample_size=0):
 
     def process_frame(frame):
         id_vars = [v for v in [country_name_col, country_code_col, indicator_name_col, indicator_code_col] if v]
+        
+        # Filter to valid countries if list provided
+        if valid_country_codes and country_code_col:
+            frame = frame[frame[country_code_col].isin(valid_country_codes)]
+        
         long = frame.melt(id_vars=id_vars, value_vars=year_cols, var_name='Year', value_name='Value')
         long['Year'] = long['Year'].astype(str).str.extract(r'(19\d{2}|20\d{2})')[0]
         long['Year'] = pd.to_numeric(long['Year'], errors='coerce')
@@ -126,10 +143,14 @@ def main():
     countries = transform_countries(WDI_COUNTRY_CSV)
     print('Countries found:', len(countries), flush=True)
 
+    # Get valid country codes for filtering indicators
+    valid_country_codes = set([c['country_code'] for c in countries])
+    print(f'Valid country codes: {len(valid_country_codes)}', flush=True)
+
     print('Loading and transforming indicators (wide->long)...', flush=True)
     # transform_indicators yields a generator to stream results; collect a small
     # preview without exhausting the stream and then continue inserting.
-    indicators_iter = transform_indicators(WDI_CSV, sample_size=args.sample_size)
+    indicators_iter = transform_indicators(WDI_CSV, sample_size=args.sample_size, valid_country_codes=valid_country_codes)
 
     # collect preview items
     preview_buf = []

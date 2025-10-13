@@ -52,20 +52,38 @@ class SimpleOptimizationPipeline:
         # Convert to documents
         country_docs = []
         for _, row in countries.iterrows():
+            # Skip aggregate groups - must have valid region AND income_group
+            region_val = row['Region']
+            income_val = row['Income Group']
+            
+            # Check for missing/empty values (NaN, None, empty string)
+            if region_val is None or (isinstance(region_val, float) and pd.isna(region_val)) or str(region_val).strip() in ('', 'nan', 'NaN', 'NULL'):
+                continue
+            if income_val is None or (isinstance(income_val, float) and pd.isna(income_val)) or str(income_val).strip() in ('', 'nan', 'NaN', 'NULL'):
+                continue
+            
             country_docs.append({
                 'country_code': row['Country Code'],
                 'country_name': row['Country Name'],
-                'region': row['Region'],
-                'income_group': row['Income Group']
+                'region': str(region_val).strip(),
+                'income_group': str(income_val).strip()
             })
         
         if country_docs:
             self.db.countries.insert_many(country_docs)
             print(f"✅ Loaded {len(country_docs)} countries")
         
+        # Get valid country codes for filtering indicators
+        valid_country_codes = set([doc['country_code'] for doc in country_docs])
+        print(f"📊 Valid country codes: {len(valid_country_codes)}")
+        
         # 2) Load indicators
         print("📊 Loading indicators...")
         df = pd.read_csv(ROOT / "data" / "WDICSV.csv")
+        
+        # Filter to only include valid countries (exclude aggregates)
+        df = df[df['Country Code'].isin(valid_country_codes)]
+        print(f"📊 Filtered to {len(df)} rows for valid countries")
         
         # Detect year columns 1960-2018
         year_cols = [c for c in df.columns if re.fullmatch(r"\d{4}", str(c)) and 1960 <= int(c) <= 2018]
