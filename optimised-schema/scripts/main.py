@@ -52,25 +52,17 @@ class SimpleOptimizationPipeline:
             columns={name_col: "Country Name"}
         ).drop_duplicates()
         
-        # Convert to documents
+        # Convert to documents - STRICT FILTERING (original approach)
         country_docs = []
         for _, row in countries.iterrows():
-            # Skip aggregate groups - must have valid region AND income_group
-            region_val = row['Region']
-            income_val = row['Income Group']
-            
-            # Check for missing/empty values (NaN, None, empty string)
-            if region_val is None or (isinstance(region_val, float) and pd.isna(region_val)) or str(region_val).strip() in ('', 'nan', 'NaN', 'NULL'):
-                continue
-            if income_val is None or (isinstance(income_val, float) and pd.isna(income_val)) or str(income_val).strip() in ('', 'nan', 'NaN', 'NULL'):
-                continue
-            
-            country_docs.append({
-                'country_code': row['Country Code'],
-                'country_name': row['Country Name'],
-                'region': str(region_val).strip(),
-                'income_group': str(income_val).strip()
-            })
+            # Only include countries with valid region and income group
+            if pd.notna(row['Region']) and pd.notna(row['Income Group']):
+                country_docs.append({
+                    'country_code': row['Country Code'],
+                    'country_name': row['Country Name'],
+                    'region': row['Region'],
+                    'income_group': row['Income Group']
+                })
         
         if country_docs:
             self.db.countries.insert_many(country_docs)
@@ -555,7 +547,7 @@ class SimpleOptimizationPipeline:
             return data
     
     def create_performance_chart(self):
-        """Create a performance comparison chart showing unoptimized vs optimized query times"""
+        """Create performance comparison charts showing unoptimized vs optimized query performance"""
         try:
             # Load optimization results
             results_file = self.optimized_folder / 'optimization_results.json'
@@ -569,6 +561,8 @@ class SimpleOptimizationPipeline:
             # Extract query performance data from the actual structure
             unopt_times = []
             opt_times = []
+            unopt_docs = []
+            opt_docs = []
             query_names = []
             speedup_factors = []
             
@@ -588,18 +582,20 @@ class SimpleOptimizationPipeline:
                     for query_name in sorted(unopt_file_data.keys()):
                         if query_name in opt_file_data:
                             unopt_time = unopt_file_data[query_name].get('executionTimeMillis', 0) / 1000  # Convert to seconds
-                            opt_time = opt_file_data[query_name].get('executionTimeMillis', 0) / 1000
+                            opt_time = opt_file_data[query_name].get('executionTimeMillis', 0) / 1000      # Convert to seconds
+                            unopt_doc_count = unopt_file_data[query_name].get('totalDocsExamined', 0)
+                            opt_doc_count = opt_file_data[query_name].get('totalDocsExamined', 0)
                             speedup = improv_file_data.get(query_name, {}).get('speedup_factor', 1)
                             
                             unopt_times.append(unopt_time)
                             opt_times.append(opt_time)
+                            unopt_docs.append(unopt_doc_count)
+                            opt_docs.append(opt_doc_count)
                             speedup_factors.append(speedup)
                             
-                            # Create display name
-                            display_name = f"{file_name.replace('_', ' ')}\n{query_name.replace('_', ' ')}"
-                            if len(display_name) > 25:
-                                display_name = f"{query_name.replace('_', ' ')}"
-                            query_names.append(display_name)
+                            # Create display name - Upit 1, Upit 2, etc.
+                            query_number = query_name.replace('query_', 'Upit ')
+                            query_names.append(query_number)
             
             if not query_names:
                 print("⚠️  No valid performance data found. Skipping chart generation.")
@@ -607,102 +603,232 @@ class SimpleOptimizationPipeline:
             
             # Set up the plot style
             plt.style.use('default')
-            sns.set_palette("husl")
             
-            # Create figure and axis
-            fig, ax = plt.subplots(figsize=(14, 8))
+            # Create figure with two subplots
+            fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 10))
             
-            # Set positions for bars
+            # Colors matching the images
+            v1_color = '#87CEEB'  # Light blue for v1 (unoptimized)
+            v2_color = '#4682B4'  # Steel blue for v2 (optimized)
+            
+            # Chart 1: Execution Time
             x = range(len(query_names))
             width = 0.35
             
-            # Create bars with nice colors
-            bars1 = ax.bar([i - width/2 for i in x], unopt_times, width, 
-                          label='Unoptimized', color='#FF6B6B', alpha=0.8, edgecolor='darkred', linewidth=1)
-            bars2 = ax.bar([i + width/2 for i in x], opt_times, width, 
-                          label='Optimized', color='#4ECDC4', alpha=0.8, edgecolor='darkgreen', linewidth=1)
+            bars1_time = ax1.bar([i - width/2 for i in x], unopt_times, width, 
+                                label='v1', color=v1_color, alpha=0.8)
+            bars2_time = ax1.bar([i + width/2 for i in x], opt_times, width, 
+                                label='v2', color=v2_color, alpha=0.8)
             
-            # Customize the chart
-            ax.set_xlabel('Query', fontsize=14, fontweight='bold')
-            ax.set_ylabel('Execution Time (seconds)', fontsize=14, fontweight='bold')
-            ax.set_title('MongoDB Query Performance Comparison\nUnoptimized vs Optimized Execution Times', 
-                        fontsize=16, fontweight='bold', pad=20)
-            ax.set_xticks(x)
-            ax.set_xticklabels(query_names, rotation=45, ha='right', fontsize=10)
-            ax.legend(fontsize=12, loc='upper right')
+            ax1.set_xlabel('', fontsize=12)
+            ax1.set_ylabel('', fontsize=10)
+            ax1.set_title('Vreme trajanja upita u [s]\nIN_25_2021', fontsize=14, fontweight='bold', pad=20)
+            ax1.set_xticks(x)
+            ax1.set_xticklabels(query_names, fontsize=10)
+            ax1.legend(fontsize=10, loc='upper right')
+            ax1.grid(True, alpha=0.3, axis='y')
+            ax1.set_axisbelow(True)
             
-            # Add value labels on bars
-            def add_value_labels(bars, times, speedups=None):
-                for i, (bar, time) in enumerate(zip(bars, times)):
-                    height = bar.get_height()
-                    if height > 0:
-                        if time >= 0.01:
-                            label = f'{time:.2f}s'
-                        else:
-                            label = f'{time*1000:.0f}ms'
-                        
-                        # Add speedup info for optimized bars
-                        if speedups and i < len(speedups):
-                            label += f'\n({speedups[i]:.0f}x faster)'
-                        
-                        ax.annotate(label,
-                                   xy=(bar.get_x() + bar.get_width() / 2, height),
-                                   xytext=(0, 3),  # 3 points vertical offset
-                                   textcoords="offset points",
-                                   ha='center', va='bottom',
-                                   fontsize=9, fontweight='bold')
+            # Set y-axis limits for time chart
+            max_time = max(max(unopt_times), max(opt_times))
+            ax1.set_ylim(0, max_time * 1.1)
             
-            add_value_labels(bars1, unopt_times)
-            add_value_labels(bars2, opt_times, speedup_factors)
+            # Format y-axis to show seconds with 's' suffix
+            ax1.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, p: f'{x:.0f}s' if x >= 1 else f'{x:.1f}s'))
             
-            # Add grid for better readability
-            ax.grid(True, alpha=0.3, axis='y', linestyle='--')
-            ax.set_axisbelow(True)
+            # Chart 2: Document Count (using log scale for better visibility)
+            bars1_docs = ax2.bar([i - width/2 for i in x], unopt_docs, width, 
+                                label='v1', color=v1_color, alpha=0.8)
+            bars2_docs = ax2.bar([i + width/2 for i in x], opt_docs, width, 
+                                label='v2', color=v2_color, alpha=0.8)
             
-            # Calculate and display overall improvement
-            total_unopt = sum(unopt_times)
-            total_opt = sum(opt_times)
-            avg_speedup = sum(speedup_factors) / len(speedup_factors) if speedup_factors else 1
+            ax2.set_xlabel('', fontsize=12)
+            ax2.set_ylabel('', fontsize=10)
+            ax2.set_title('Broj dokumenata koji učestvuju u upitima\nIN_25_2021', fontsize=14, fontweight='bold', pad=20)
+            ax2.set_xticks(x)
+            ax2.set_xticklabels(query_names, fontsize=10)
+            ax2.legend(fontsize=10, loc='upper right')
+            ax2.grid(True, alpha=0.3, axis='y')
+            ax2.set_axisbelow(True)
+            ax2.set_yscale('log')  # Use logarithmic scale for better visibility of the huge difference
             
-            if total_opt > 0:
-                overall_speedup = total_unopt / total_opt
-                improvement = ((total_unopt - total_opt) / total_unopt) * 100
-                
-                # Add improvement text box
-                textstr = (f'Overall Performance:\n'
-                          f'• Total Speedup: {overall_speedup:.1f}x\n'
-                          f'• Avg Speedup: {avg_speedup:.1f}x\n'
-                          f'• Time Reduction: {improvement:.1f}%')
-                
-                props = dict(boxstyle='round,pad=0.5', facecolor='lightblue', alpha=0.8, edgecolor='navy')
-                ax.text(0.02, 0.98, textstr, transform=ax.transAxes, fontsize=11,
-                       verticalalignment='top', bbox=props, fontweight='bold')
+            # Set y-axis limits for document chart  
+            max_docs = max(max(unopt_docs), max(opt_docs))
+            min_docs = min(opt_docs) if opt_docs and min(opt_docs) > 0 else 1
+            ax2.set_ylim(min_docs * 0.5, max_docs * 2)
             
-            # Adjust layout to prevent label cutoff
+            # Adjust layout
             plt.tight_layout()
             
-            # Save the chart
-            chart_path = self.optimized_folder / 'performance_chart.png'
-            plt.savefig(chart_path, dpi=300, bbox_inches='tight', 
+            # Save the charts
+            time_chart_path = self.optimized_folder / 'time_statistics_IN_25_2021.png'
+            docs_chart_path = self.optimized_folder / 'document_statistics_IN_25_2021.png'
+            
+            # Save time chart
+            fig_time, ax_time = plt.subplots(figsize=(12, 6))
+            bars1_time_solo = ax_time.bar([i - width/2 for i in x], unopt_times, width, 
+                                         label='v1', color=v1_color, alpha=0.8)
+            bars2_time_solo = ax_time.bar([i + width/2 for i in x], opt_times, width, 
+                                         label='v2', color=v2_color, alpha=0.8)
+            
+            ax_time.set_xlabel('', fontsize=12)
+            ax_time.set_ylabel('', fontsize=10)
+            ax_time.set_title('Vreme trajanja upita u [s]\nIN_25_2021', fontsize=14, fontweight='bold', pad=20)
+            ax_time.set_xticks(x)
+            ax_time.set_xticklabels(query_names, fontsize=10)
+            ax_time.legend(fontsize=10, loc='upper right')
+            ax_time.grid(True, alpha=0.3, axis='y')
+            ax_time.set_axisbelow(True)
+            ax_time.set_ylim(0, max_time * 1.1)
+            
+            # Format y-axis to show seconds with 's' suffix
+            ax_time.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, p: f'{x:.0f}s' if x >= 1 else f'{x:.1f}s'))
+            
+            plt.tight_layout()
+            plt.savefig(time_chart_path, dpi=300, bbox_inches='tight', 
                        facecolor='white', edgecolor='none')
+            plt.close(fig_time)
             
-            # Also save as PDF
-            pdf_path = self.optimized_folder / 'performance_chart.pdf'
-            plt.savefig(pdf_path, bbox_inches='tight', 
+            # Save document chart
+            fig_docs, ax_docs = plt.subplots(figsize=(12, 6))
+            bars1_docs_solo = ax_docs.bar([i - width/2 for i in x], unopt_docs, width, 
+                                         label='v1', color=v1_color, alpha=0.8)
+            bars2_docs_solo = ax_docs.bar([i + width/2 for i in x], opt_docs, width, 
+                                         label='v2', color=v2_color, alpha=0.8)
+            
+            ax_docs.set_xlabel('', fontsize=12)
+            ax_docs.set_ylabel('', fontsize=10)
+            ax_docs.set_title('Broj dokumenata koji učestvuju u upitima\nIN_25_2021', fontsize=14, fontweight='bold', pad=20)
+            ax_docs.set_xticks(x)
+            ax_docs.set_xticklabels(query_names, fontsize=10)
+            ax_docs.legend(fontsize=10, loc='upper right')
+            ax_docs.grid(True, alpha=0.3, axis='y')
+            ax_docs.set_axisbelow(True)
+            ax_docs.set_yscale('log')  # Use logarithmic scale
+            ax_docs.set_ylim(min_docs * 0.5, max_docs * 2)
+            
+            plt.tight_layout()
+            plt.savefig(docs_chart_path, dpi=300, bbox_inches='tight', 
                        facecolor='white', edgecolor='none')
+            plt.close(fig_docs)
             
-            print(f"\n📊 Performance chart created successfully!")
-            print(f"   📈 PNG: {chart_path}")
-            print(f"   📋 PDF: {pdf_path}")
-            print(f"   🚀 Average speedup: {avg_speedup:.1f}x faster")
+            # Calculate overall statistics
+            total_unopt_time = sum(unopt_times)
+            total_opt_time = sum(opt_times)
+            avg_speedup = sum(speedup_factors) / len(speedup_factors) if speedup_factors else 1
+            overall_speedup = total_unopt_time / total_opt_time if total_opt_time > 0 else 0
             
-            # Show the plot (this will open in a new window)
-            plt.show()
+            print(f"\n📊 Performance charts created successfully for IN_25_2021!")
+            print(f"   ⏱️  Time Statistics: {time_chart_path}")
+            print(f"   📊 Document Statistics: {docs_chart_path}")
+            print(f"    Overall Speedup: {overall_speedup:.1f}x faster")
+            print(f"   📈 Average Speedup: {avg_speedup:.1f}x per query")
             
         except Exception as e:
             print(f"❌ Error creating performance chart: {e}")
+            import traceback
+            traceback.print_exc()
         finally:
-            plt.close()
+            plt.close('all')
+    
+    def export_query_results_for_metabase(self):
+        """Export query results in format suitable for Metabase visualization"""
+        try:
+            print("📊 Exporting query results for Metabase visualization...")
+            
+            # Create metabase_data folder
+            metabase_folder = self.optimized_folder / 'metabase_data'
+            metabase_folder.mkdir(exist_ok=True)
+            
+            # Execute optimized queries and save results as CSV for Metabase
+            queries = {
+                'gdp_by_income_group': {
+                    'pipeline': [
+                        { "$match": { "indicator_code": "NY.GDP.PCAP.CD", "year": { "$gte": 2000, "$lte": 2018 } } },
+                        { "$group": { "_id": { "country_code": "$country_code", "country_name": "$country_name" }, "avg_gdp_per_capita": { "$avg": "$value" } } },
+                        { "$lookup": { "from": "countries", "localField": "_id.country_code", "foreignField": "country_code", "as": "country_info" } },
+                        { "$unwind": "$country_info" },
+                        { "$match": { "country_info.income_group": { "$not": { "$type": "double" } } } },
+                        { "$project": { "_id": 0, "country_name": "$_id.country_name", "country_code": "$_id.country_code", "income_group": "$country_info.income_group", "avg_gdp_per_capita": { "$round": ["$avg_gdp_per_capita", 2] } } },
+                        { "$sort": { "income_group": 1, "avg_gdp_per_capita": -1 } }
+                    ]
+                },
+                'co2_reduction': {
+                    'pipeline': [
+                        { "$match": { "indicator_code": "EN.GHG.CO2.PC.CE.AR5", "year": { "$in": [1990, 2018] } } },
+                        { "$group": { "_id": { "country_code": "$country_code", "country_name": "$country_name", "year": "$year" }, "value": { "$first": "$value" } } },
+                        { "$group": { "_id": { "country_code": "$_id.country_code", "country_name": "$_id.country_name" }, "values": { "$push": { "year": "$_id.year", "value": "$value" } } } },
+                        { "$match": { "values": { "$size": 2 } } },
+                        { "$project": { "_id": 0, "country_name": "$_id.country_name", "country_code": "$_id.country_code", "co2_1990": { "$arrayElemAt": [{ "$filter": { "input": "$values", "cond": { "$eq": ["$$this.year", 1990] } } }, 0] }, "co2_2018": { "$arrayElemAt": [{ "$filter": { "input": "$values", "cond": { "$eq": ["$$this.year", 2018] } } }, 0] } } },
+                        { "$addFields": { "co2_1990_value": "$co2_1990.value", "co2_2018_value": "$co2_2018.value" } },
+                        { "$match": { "co2_1990_value": { "$gt": 0 }, "co2_2018_value": { "$ne": None } } },
+                        { "$addFields": { "percentage_reduction": { "$multiply": [{ "$divide": [{ "$subtract": ["$co2_1990_value", "$co2_2018_value"] }, "$co2_1990_value"] }, 100] } } },
+                        { "$lookup": { "from": "countries", "localField": "country_code", "foreignField": "country_code", "as": "country_info" } },
+                        { "$unwind": "$country_info" },
+                        { "$project": { "country_name": 1, "region": "$country_info.region", "co2_1990": { "$round": ["$co2_1990_value", 2] }, "co2_2018": { "$round": ["$co2_2018_value", 2] }, "percentage_reduction": { "$round": ["$percentage_reduction", 2] } } },
+                        { "$sort": { "percentage_reduction": -1 } }
+                    ]
+                },
+                'life_expectancy': {
+                    'pipeline': [
+                        { "$match": { "indicator_code": "SP.DYN.LE00.IN" } },
+                        { "$group": { "_id": { "country_code": "$country_code", "country_name": "$country_name" }, "max_life_expectancy": { "$max": "$value" } } },
+                        { "$sort": { "max_life_expectancy": -1 } },
+                        { "$limit": 10 },
+                        { "$project": { "_id": 0, "country_name": "$_id.country_name", "max_life_expectancy": { "$round": ["$max_life_expectancy", 2] } } }
+                    ]
+                },
+                'female_labor': {
+                    'pipeline': [
+                        { "$match": { "indicator_code": "SL.TLF.CACT.FE.ZS", "year": { "$gte": 2000, "$lte": 2018 } } },
+                        { "$group": { "_id": { "country_code": "$country_code", "country_name": "$country_name" }, "avg_female_labor": { "$avg": "$value" } } },
+                        { "$lookup": { "from": "countries", "localField": "_id.country_code", "foreignField": "country_code", "as": "country_info" } },
+                        { "$unwind": "$country_info" },
+                        { "$match": { "country_info.region": { "$not": { "$type": "double" } } } },
+                        { "$project": { "_id": 0, "country_name": "$_id.country_name", "region": "$country_info.region", "avg_female_labor_participation": { "$round": ["$avg_female_labor", 2] } } },
+                        { "$sort": { "region": 1, "avg_female_labor_participation": -1 } }
+                    ]
+                },
+                'gdp_growth': {
+                    'pipeline': [
+                        { "$match": { "indicator_code": "NY.GDP.MKTP.KD.ZG", "year": { "$gte": 2010, "$lte": 2020 } } },
+                        { "$lookup": { "from": "countries", "localField": "country_code", "foreignField": "country_code", "as": "country_info" } },
+                        { "$unwind": "$country_info" },
+                        { "$match": { "country_info.income_group": { "$not": { "$type": "double" } } } },
+                        { "$group": { "_id": { "income_group": "$country_info.income_group", "year": "$year" }, "avg_gdp_growth": { "$avg": "$value" } } },
+                        { "$project": { "_id": 0, "income_group": "$_id.income_group", "year": "$_id.year", "avg_gdp_growth": { "$round": ["$avg_gdp_growth", 2] } } },
+                        { "$sort": { "year": 1, "income_group": 1 } }
+                    ]
+                }
+            }
+            
+            # Execute each query and save results
+            for query_name, query_info in queries.items():
+                print(f"   Executing {query_name}...")
+                results = list(self.db.indicators.aggregate(query_info['pipeline']))
+                
+                if results:
+                    # Save as JSON
+                    json_path = metabase_folder / f'{query_name}.json'
+                    with open(json_path, 'w') as f:
+                        json.dump(results, f, indent=2, default=str)
+                    
+                    # Save as CSV for Metabase
+                    csv_path = metabase_folder / f'{query_name}.csv'
+                    df = pd.DataFrame(results)
+                    df.to_csv(csv_path, index=False)
+                    
+                    print(f"   ✅ {query_name}: {len(results)} records saved")
+                else:
+                    print(f"   ⚠️  {query_name}: No results found")
+            
+            print(f"\n📁 Metabase data exported to: {metabase_folder}")
+            print("🔗 Import these CSV files into Metabase for visualization")
+            
+        except Exception as e:
+            print(f"❌ Error exporting data for Metabase: {e}")
+            import traceback
+            traceback.print_exc()
     
     def run_pipeline(self):
         """Run the complete optimization pipeline"""
@@ -738,6 +864,11 @@ class SimpleOptimizationPipeline:
             print("\n" + "="*50)
             print("📊 Creating performance visualization...")
             self.create_performance_chart()
+            
+            # Step 8: Export data for Metabase
+            print("\n" + "="*50)
+            print("📊 Preparing data for Metabase...")
+            self.export_query_results_for_metabase()
             
             print("\n✅ Optimization pipeline completed successfully!")
             
