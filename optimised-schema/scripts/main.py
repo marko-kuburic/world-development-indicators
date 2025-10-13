@@ -622,7 +622,7 @@ class SimpleOptimizationPipeline:
             
             ax1.set_xlabel('', fontsize=12)
             ax1.set_ylabel('', fontsize=10)
-            ax1.set_title('Vreme trajanja upita u [s]\nIN_25_2021', fontsize=14, fontweight='bold', pad=20)
+            ax1.set_title('Vreme trajanja upita\nIN_25_2021', fontsize=14, fontweight='bold', pad=20)
             ax1.set_xticks(x)
             ax1.set_xticklabels(query_names, fontsize=10)
             ax1.legend(fontsize=10, loc='upper right')
