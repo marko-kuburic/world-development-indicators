@@ -20,7 +20,7 @@ services:
       - ./:/app:cached
     working_dir: /app
     tty: true
-    command: bash -lc "python initial-schema/scripts/main.py ${APP_ARGS:-}"
+    command: bash -lc "sleep 15 && python optimised-schema/scripts/main.py ${APP_ARGS:-}"
 
   mongo-express:
     image: mongo-express:1.0.0
